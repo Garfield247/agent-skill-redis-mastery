@@ -20,17 +20,34 @@ description: >-
 
 Redis 内存空间极其昂贵，且单 Reactor 线程对大 Key 或无效冷数据极度敏感。必须从源头规范 Key：
 
-### 1.1 命名规范与冒号层级
-1. **业务命名空间隔离**：
-   - 统一使用半角冒号 `:` 分隔多级业务维度：`业务线:子模块:数据实体:主键ID`；
-   - **标杆范例**：
-     - `order:detail:100821`（订单详情）
-     - `user:token:890123`（用户鉴权 Token）
-     - `cart:items:user:456`（用户购物车 Hash）
-2. **简短且自解释**：
-   - 控制 Key 长度（长度尽量在 40 字节以内）。在海量（上千万）Key 场景下，Key 字符串本身会占用数 GB 额外内存空间；
-3. **禁止特殊字符**：
-   - 严禁在 Key 中包含空格、换行符、引号或非打印字符。
+### 1.1 命名空间与多环境隔离规范 (Environment-Aware Key Namespace)
+
+为了兼容**多套环境共用同一 Redis 实例**（如本地联调与测试共用、灰度演练与正式共用）的隔离需求，Redis Key 的命名空间采用分层分段规范：
+
+#### 标准命名格式
+```text
+{project}:[{env}:]{module}:{object}:{identifier}
+```
+
+#### 常见环境标签 (`env`) 枚举与场景
+- **`local`**：开发者本地独立调试，共用局域网 Redis 时防止污染共享数据；
+- **`dev`**：开发联调集成环境；
+- **`test`**：测试环境 / QA 自动化流水线测试；
+- **`stage` / `long`**：预发布长期演练环境、灰度发布节点（Canary）；
+- **`prod`**：正式生产环境（物理独立集群时 `env` 可选省略）。
+
+#### 标杆范例
+- 普通业务缓存：`myproject:prod:order:detail:100821`
+- 鉴权凭证缓存：`myproject:prod:user:token:890123`
+- 多租户业务缓存：`myproject:prod:account:load:{company_id}:{account_id}`
+- 长连接路由映射：`myproject:prod:route:user:{company_id}:{user_id}`
+
+#### 关键约束
+1. **控制 Key 长度**：尽量保持在 40~60 字节内，严禁在 Key 中堆砌大段长字符串；
+2. **禁止特殊字符**：严禁在 Key 中包含空格、换行符、引号或不可见字符；
+3. **工程落地最佳实践（配置化统一注入）**：
+   - 严禁在业务代码中到处硬编码环境分支（如 `if env == "dev"`）；
+   - 统一在配置中定义 `KeyPrefix: "{project}:{env}:"`，通过统一的构建函数 `BuildKey(module, object, id)` 透明无感组装。
 
 ### 1.2 强制 TTL 生命周期铁律 (No Infinite Cold Keys)
 - **冷数据严禁无期常驻**：
@@ -167,12 +184,16 @@ def delayed_double_delete(key: str, update_db_func, delay_ms: int = 500) -> None
 
 ```mermaid
 graph TD
-    A["Redis 分布式锁五大铁律"] --> B["1. 独占加锁: SET key uuid NX PX 30000 (必须原子一步完成)"]
-    A --> C["2. 唯一持有者标识: Value 必须为全链路唯一 RequestID / UUID"]
-    A --> D["3. 原子释放: 必须使用 Lua 脚本校验 Value 相等才允许 DEL"]
-    A --> E["4. 严禁裸 DEL: 绝对禁止直接无条件删除 Key (防误删他人锁)"]
-    A --> F["5. 长耗时续期: 业务超时必须有 Watchdog 心跳续约或及时报警"]
+    A["Redis 分布式锁五大铁律"] --> B["1. 命名规范: {project}:[{env}:]lock:{biz}:{id}"]
+    A --> C["2. 独占加锁: SET key uuid NX PX 30000 (原子完成)"]
+    A --> D["3. 唯一持有者: Value 必须为唯一 RequestID / UUID"]
+    A --> E["4. 原子释放: 必须使用 Lua 脚本校验 Value 相等才允许 DEL"]
+    A --> F["5. 严禁裸 DEL: 绝对禁止直接删除 Key (防误删他人锁)"]
 ```
+
+### 5.1 分布式锁 Key 命名与环境隔离特别警示
+- **Lock Key 标准格式**：`{project}:[{env}:]lock:{business}:{unique_id}`；
+- 🚨 **环境隔离致命红线**：若测试/灰度与共享环境共用 Redis 实例，分布式锁**必须携带环境前缀**，否则测试环境加锁会直接死锁线上生产业务实体！
 
 ### 5.1 释放锁标准原子 Lua 脚本 (防止误删他人的锁)
 - **致命场景**：线程 A 获取锁（超时 10s），业务执行了 15s；锁自动到期被线程 B 抢到；此时线程 A 执行完毕直接 `DEL key`，将线程 B 正在持有的锁给删除了！
