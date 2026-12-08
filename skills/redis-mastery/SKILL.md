@@ -2,7 +2,7 @@
 name: redis-mastery
 description: >-
   Redis 7.0 生产级高并发缓存架构、分布式锁与数据安全规范技能。
-  基于阿里云 Redis 最佳实践、美团高并发缓存一致性与 Salvatore 官方规范。
+  当任务涉及 Redis 缓存设计、Key/TTL 治理、穿透/击穿/雪崩防护、双写一致性或 Lua 分布式锁实现时自动激活。
   涵盖规范 Key 命名与强制 TTL 约束、BigKey/HotKey 治理红线与高危禁用命令清单 (禁 KEYS/FLUSHALL)、
   缓存三大灾难终结方案 (穿透/击穿/雪崩)、双写一致性标准 (Cache Aside / 延迟双删) 及原子 Lua 分布式锁铁律。
 ---
